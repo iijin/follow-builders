@@ -56,6 +56,44 @@
         }
       }
     },
+    "customSources": {
+      "type": "array",
+      "default": [],
+      "description": "User-added sources fetched locally during each digest run. RSS/Atom feeds and blogs need no API keys. X accounts need the user's own X API bearer token in ~/.follow-builders/.env (X_BEARER_TOKEN=...) — never store the token in this file. YouTube podcasts cannot be added locally; they are nominated via GitHub issues and merged into config/default-sources.json centrally.",
+      "items": {
+        "type": "object",
+        "required": ["name", "type"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Display name for the source (e.g. Simon Willison's Blog, Andrej Karpathy)"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["rss", "blog", "x"],
+            "description": "rss = an RSS/Atom feed URL; blog = a plain webpage (blog index) to scrape for new articles; x = an X/Twitter account fetched via the X API"
+          },
+          "url": {
+            "type": "string",
+            "description": "Feed URL (for rss) or blog index URL (for blog). Not used for x."
+          },
+          "handle": {
+            "type": "string",
+            "description": "X/Twitter handle without @ (only for type x, e.g. karpathy)"
+          }
+        },
+        "allOf": [
+          {
+            "if": { "properties": { "type": { "enum": ["rss", "blog"] } } },
+            "then": { "required": ["url"] }
+          },
+          {
+            "if": { "properties": { "type": { "const": "x" } } },
+            "then": { "required": ["handle"] }
+          }
+        ]
+      }
+    },
     "onboardingComplete": {
       "type": "boolean",
       "default": false,
