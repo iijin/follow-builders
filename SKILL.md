@@ -1,6 +1,6 @@
 ---
 name: follow-builders
-description: AI builders digest — monitors top AI builders on X and YouTube podcasts, remixes their content into digestible summaries. Use when the user wants AI industry insights, builder updates, or invokes /ai. No API keys or dependencies required — all content is fetched from a central feed.
+description: AI builders digest — monitors top AI builders on X and YouTube podcasts, remixes their content into digestible summaries. Use when the user wants AI industry insights, builder updates, or invokes /ai. No API keys or dependencies required — all content is fetched from a central feed plus any RSS feeds and blogs the user adds locally.
 ---
 
 # Follow Builders, Not Influencers
@@ -13,7 +13,9 @@ Philosophy: follow builders with original opinions, not influencers who regurgit
 
 **No API keys or environment variables are required from users.** All content
 (X/Twitter posts and YouTube transcripts) is fetched centrally and served via
-a public feed. Users only need API keys if they choose Telegram or email delivery.
+a public feed. Users can also add their own RSS feeds and blogs, which are
+fetched locally on their machine. Users only need API keys if they choose
+Telegram or email delivery.
 
 ## Detecting Platform
 
@@ -151,7 +153,10 @@ Show the full list of default builders and podcasts being tracked.
 Read from `config/default-sources.json` and display as a clean list.
 
 Tell the user: "The source list is curated and updated centrally. You'll
-automatically get the latest builders and podcasts without doing anything."
+automatically get the latest builders and podcasts without doing anything.
+You can also add your own RSS feeds and blogs anytime — just tell me the
+URL. And if there's an X account or YouTube podcast you think belongs in
+the central list, I can help you nominate it."
 
 ### Step 7: Configuration Reminder
 
@@ -325,6 +330,8 @@ The script outputs a single JSON blob with everything you need:
 - `config` — user's language and delivery preferences
 - `podcasts` — podcast episodes with full transcripts
 - `x` — builders with their recent tweets (text, URLs, bios)
+- `blogs` — articles from the centrally tracked blogs
+- `custom` — posts from the user's own RSS feeds and blogs (may be empty)
 - `prompts` — the remix instructions to follow
 - `stats` — counts of episodes and tweets
 - `errors` — non-fatal issues (IGNORE these)
@@ -334,7 +341,8 @@ internet connection. Otherwise, use whatever content is in the JSON.
 
 ### Step 3: Check for content
 
-If `stats.podcastEpisodes` is 0 AND `stats.xBuilders` is 0, tell the user:
+If `stats.podcastEpisodes` is 0 AND `stats.xBuilders` is 0 AND
+`stats.blogPosts` is 0 AND `stats.customPosts` is 0, tell the user:
 "No new updates from your builders today. Check back tomorrow!" Then stop.
 
 ### Step 4: Remix content
@@ -346,6 +354,7 @@ Read the prompts from the `prompts` field in the JSON:
 - `prompts.digest_intro` — overall framing rules
 - `prompts.summarize_podcast` — how to remix podcast transcripts
 - `prompts.summarize_tweets` — how to remix tweets
+- `prompts.summarize_blogs` — how to remix blog posts (central blogs and custom sources)
 - `prompts.translate` — how to translate to Chinese
 
 **Tweets (process first):** The `x` array has builders with tweets. Process one at a time:
@@ -356,6 +365,16 @@ Read the prompts from the `prompts` field in the JSON:
 **Podcast (process second):** The `podcasts` array has at most 1 episode. If present:
 1. Summarize its `transcript` using `prompts.summarize_podcast`
 2. Use `name`, `title`, and `url` from the JSON object — NOT from the transcript
+
+**Blogs (process third):** The `blogs` array has articles from the centrally
+tracked blogs. For each one:
+1. Summarize its `content` using `prompts.summarize_blogs`
+2. Use `name`, `title`, and `url` from the JSON object
+
+**Custom sources (process last):** The `custom` array has posts fetched
+locally from the user's own RSS feeds and blogs. Remix each one with
+`prompts.summarize_blogs`, exactly like the central blogs, and label the
+section with the user's source name.
 
 Assemble the digest following `prompts.digest_intro`.
 
@@ -414,10 +433,50 @@ Just output the digest directly.
 When the user says something that sounds like a settings change, handle it:
 
 ### Source Changes
-The source list is managed centrally and cannot be modified by users.
-If a user asks to add or remove sources, tell them: "The source list is curated
-centrally and updates automatically. If you'd like to suggest a source, you can
-open an issue at https://github.com/zarazhangrui/follow-builders."
+Users CAN add their own sources. How you handle it depends on the source type:
+
+**RSS feeds and blogs → add locally (you can do this yourself)**
+
+When the user gives you a URL to a blog or RSS/Atom feed:
+1. Detect the type. If the URL looks like a feed (ends in .xml, .rss, /feed,
+   /atom.xml, etc.), treat it as `"rss"`. If it's a plain blog page, check
+   whether the site has a feed first — try common paths like `/feed`, `/rss`,
+   `/atom.xml`, `/feed.xml` on the same host, or look for a
+   `<link rel="alternate" type="application/rss+xml">` tag in the page.
+   Prefer the feed (`"rss"`) when one exists; otherwise use `"blog"` with
+   the page URL.
+2. Verify the URL is reachable (fetch it; a feed should return XML, a blog
+   should return HTML). If it fails, tell the user and don't save it.
+3. Add it to `customSources` in `~/.follow-builders/config.json`:
+   ```json
+   "customSources": [
+     { "name": "Simon Willison", "type": "rss", "url": "https://simonwillison.net/atom/everything/" }
+   ]
+   ```
+4. Confirm: "Added [name] — new posts will show up in your next digest.
+   No API keys needed; it's fetched on your machine."
+
+**X accounts and YouTube podcasts → nomination only**
+
+These require the central feed's API keys, so users can't add them locally.
+If a user asks to add an X account or YouTube podcast, tell them:
+"X accounts and YouTube podcasts are fetched centrally, so new ones need
+to be nominated as a GitHub issue at
+https://github.com/iijin/follow-builders/issues — once the maintainer
+accepts it, everyone gets it automatically." Offer to draft the issue text
+or open it with `gh` if the user has it set up.
+
+**Removing a custom source**
+
+Delete the matching entry from `customSources` in config.json and confirm.
+(Entries in the local dedup state at `~/.follow-builders/state-custom.json`
+expire on their own after 7 days.)
+
+**Listing sources**
+
+"Show my sources" / "Who am I following?" → read `config/default-sources.json`
+plus the `customSources` array in config.json and show both lists, labeled
+"Central sources" and "Your custom sources".
 
 ### Schedule Changes
 - "Switch to weekly/daily" → Update `frequency` in config.json

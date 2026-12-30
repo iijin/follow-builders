@@ -56,6 +56,30 @@
         }
       }
     },
+    "customSources": {
+      "type": "array",
+      "default": [],
+      "description": "User-added sources fetched locally during each digest run — RSS/Atom feeds and plain blog pages. No API keys required. X accounts and YouTube podcasts cannot be added here; they are nominated via GitHub issues and merged into config/default-sources.json centrally.",
+      "items": {
+        "type": "object",
+        "required": ["name", "type", "url"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Display name for the source (e.g. Simon Willison's Blog)"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["rss", "blog"],
+            "description": "rss = an RSS/Atom feed URL; blog = a plain webpage (blog index) to scrape for new articles"
+          },
+          "url": {
+            "type": "string",
+            "description": "Feed URL (for rss) or blog index URL (for blog)"
+          }
+        }
+      }
+    },
     "onboardingComplete": {
       "type": "boolean",
       "default": false,

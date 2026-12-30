@@ -39,7 +39,12 @@ Agent 会询问你：
 - "把摘要写得更简短一些"
 - "显示我当前的设置"
 
-信息源列表（建造者和播客）由中心化统一管理和更新——你无需做任何操作即可获得最新的信息源。
+信息源列表（建造者和播客）由中心化统一管理和更新——你无需做任何操作即可获得最新的信息源。在此之上，你还可以添加自己的信息源：
+
+- **RSS 订阅和博客**——即时添加，在你自己的设备上本地抓取。直接告诉你的 agent："把 https://simonwillison.net/atom/everything/ 加到我的信息源"。不需要任何 API key。
+- **X 账号和 YouTube 播客**——这两类由中心化服务统一抓取，新增需要通过[提交 issue](https://github.com/iijin/follow-builders/issues) 提名。被采纳后，所有用户都会自动获得。
+
+随时可以说"显示我的信息源"查看中心化与自定义信息源的完整列表，或说"把 [名称] 从我的信息源里移除"来删除自定义源。
 
 ## 自定义摘要风格
 
@@ -104,8 +109,9 @@ cd ~/.claude/skills/follow-builders/scripts && npm install
 
 1. 中心化 feed 每日更新，抓取所有信息源的最新内容（博客文章通过网页抓取，YouTube 字幕通过 Supadata，X/Twitter 通过官方 API）
 2. 你的 agent 获取 feed——一次 HTTP 请求，不需要 API key
-3. 你的 agent 根据你的偏好将原始内容重新混编为易消化的摘要
-4. 摘要推送到你的通讯工具（或直接在聊天中显示）
+3. 你添加的自定义 RSS 订阅和博客会在你自己的设备上本地抓取
+4. 你的 agent 根据你的偏好将原始内容重新混编为易消化的摘要
+5. 摘要推送到你的通讯工具（或直接在聊天中显示）
 
 查看 [examples/sample-digest.md](examples/sample-digest.md) 了解输出示例。
 

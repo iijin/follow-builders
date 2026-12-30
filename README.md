@@ -43,8 +43,20 @@ Your delivery preferences are configurable through conversation. Just tell your 
 - "Make the summaries shorter"
 - "Show me my current settings"
 
-The source list (builders and podcasts) is curated centrally and updates
-automatically — you always get the latest sources without doing anything.
+The default source list (builders and podcasts) is curated centrally and
+updates automatically — you always get the latest sources without doing
+anything. On top of that, you can add your own sources:
+
+- **RSS feeds and blogs** — added instantly, fetched locally on your machine.
+  Just tell your agent: "Add https://simonwillison.net/atom/everything/ to my
+  sources." No API keys needed.
+- **X accounts and YouTube podcasts** — these are fetched centrally, so new
+  ones are nominated by
+  [opening an issue](https://github.com/iijin/follow-builders/issues). Once
+  accepted, everyone gets them automatically.
+
+Say "Show my sources" anytime to see the full list of central and custom
+sources, or "Remove [name] from my sources" to drop a custom source.
 
 ## Customizing the Summaries
 
@@ -113,8 +125,9 @@ is fetched centrally and updated daily.
 1. A central feed is updated daily with the latest content from all sources
    (blog articles via web scraping, YouTube transcripts via Supadata, X/Twitter via official API)
 2. Your agent fetches the feed — one HTTP request, no API keys
-3. Your agent remixes the raw content into a digestible summary using your preferences
-4. The digest is delivered to your messaging app (or shown in-chat)
+3. Any custom RSS feeds and blogs you added are fetched locally on your machine
+4. Your agent remixes the raw content into a digestible summary using your preferences
+5. The digest is delivered to your messaging app (or shown in-chat)
 
 See [examples/sample-digest.md](examples/sample-digest.md) for what the output looks like.
 
