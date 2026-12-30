@@ -5,7 +5,8 @@
 // ============================================================================
 // Gathers everything the LLM needs to produce a digest:
 // - Fetches the central feeds (tweets + podcasts)
-// - Fetches the user's custom sources locally (RSS/Atom feeds and blogs)
+// - Fetches the user's custom sources locally (RSS/Atom feeds, blogs,
+//   and X accounts via the user's own X API token)
 // - Fetches the latest prompts from GitHub
 // - Reads the user's config (language, delivery method)
 // - Outputs a single JSON blob to stdout
@@ -21,11 +22,13 @@ import { readFile, writeFile, mkdir } from 'fs/promises';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import { homedir } from 'os';
+import { config as loadEnv } from 'dotenv';
 
 // -- Constants ---------------------------------------------------------------
 
 const USER_DIR = join(homedir(), '.follow-builders');
 const CONFIG_PATH = join(USER_DIR, 'config.json');
+const ENV_PATH = join(USER_DIR, '.env');
 
 // Custom sources are fetched locally (no API keys needed) and deduplicated
 // against a local state file — same mechanism as the central state-feed.json.
@@ -33,6 +36,12 @@ const CUSTOM_STATE_PATH = join(USER_DIR, 'state-custom.json');
 const CUSTOM_LOOKBACK_HOURS = 168; // 7 days — custom blogs may publish infrequently
 const MAX_ITEMS_PER_SOURCE = 3;
 const MAX_CONTENT_CHARS = 15000; // cap article text so the JSON stays digest-sized
+
+// Custom X accounts are fetched with the user's own X API bearer token
+// (X_BEARER_TOKEN in ~/.follow-builders/.env — never in config.json).
+const X_API_BASE = process.env.X_API_BASE || 'https://api.x.com/2';
+const X_LOOKBACK_HOURS = 24;
+const MAX_TWEETS_PER_USER = 3;
 
 const FEED_X_URL = 'https://raw.githubusercontent.com/zarazhangrui/follow-builders/main/feed-x.json';
 const FEED_PODCASTS_URL = 'https://raw.githubusercontent.com/zarazhangrui/follow-builders/main/feed-podcasts.json';
@@ -63,17 +72,18 @@ async function fetchText(url) {
 
 // -- Custom Source State -----------------------------------------------------
 
-// Tracks which article URLs we've already included so content is never
-// repeated across digest runs. Same idea as the central state-feed.json,
-// but local to the user's machine.
+// Tracks which article URLs and tweet IDs we've already included so content
+// is never repeated across digest runs. Same idea as the central
+// state-feed.json, but local to the user's machine.
 async function loadCustomState() {
-  if (!existsSync(CUSTOM_STATE_PATH)) return { seenArticles: {} };
+  if (!existsSync(CUSTOM_STATE_PATH)) return { seenArticles: {}, seenTweets: {} };
   try {
     const state = JSON.parse(await readFile(CUSTOM_STATE_PATH, 'utf-8'));
     if (!state.seenArticles) state.seenArticles = {};
+    if (!state.seenTweets) state.seenTweets = {};
     return state;
   } catch {
-    return { seenArticles: {} };
+    return { seenArticles: {}, seenTweets: {} };
   }
 }
 
@@ -82,6 +92,9 @@ async function saveCustomState(state) {
   const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
   for (const [url, ts] of Object.entries(state.seenArticles)) {
     if (ts < cutoff) delete state.seenArticles[url];
+  }
+  for (const [id, ts] of Object.entries(state.seenTweets)) {
+    if (ts < cutoff) delete state.seenTweets[id];
   }
   await mkdir(USER_DIR, { recursive: true });
   await writeFile(CUSTOM_STATE_PATH, JSON.stringify(state, null, 2));
@@ -227,14 +240,14 @@ function extractArticleContent(html) {
 
 // -- Custom Source Fetching --------------------------------------------------
 
-// Fetches the user's custom sources (RSS feeds and plain blog pages) locally.
-// No API keys required — these are plain HTTP fetches. Articles are deduped
-// against the local state file so each post appears in a digest only once.
-async function fetchCustomSources(sources, errors) {
+// Fetches the user's custom web sources (RSS feeds and plain blog pages)
+// locally. No API keys required — these are plain HTTP fetches. Articles
+// are deduped against the local state file so each post appears in a
+// digest only once.
+async function fetchCustomSources(sources, state, errors) {
   const results = [];
   if (!sources || sources.length === 0) return results;
 
-  const state = await loadCustomState();
   const cutoff = new Date(Date.now() - CUSTOM_LOOKBACK_HOURS * 60 * 60 * 1000);
 
   for (const source of sources) {
@@ -316,7 +329,138 @@ async function fetchCustomSources(sources, errors) {
     }
   }
 
-  await saveCustomState(state);
+  return results;
+}
+
+// -- Custom X Account Fetching (Official API v2) -----------------------------
+
+// Fetches tweets from the user's own custom X accounts. Unlike RSS/blog
+// sources, these need the user's own X API bearer token — the same lookup +
+// timeline flow as the central generate-feed.js, run locally.
+//
+// Dedup happens on two layers:
+//   1. against tweet IDs already present in the central feed-x.json
+//      (central and custom accounts may overlap)
+//   2. against the local state file (tweets featured in previous digests)
+// Any failure skips the affected account and records an error — the rest
+// of the digest must always succeed.
+async function fetchCustomXAccounts(accounts, bearerToken, state, errors, centralTweetIds) {
+  const results = [];
+  if (!accounts || accounts.length === 0) return results;
+
+  if (!bearerToken) {
+    errors.push(`Custom: X_BEARER_TOKEN not set in ~/.follow-builders/.env — skipping ${accounts.length} custom X account(s)`);
+    return results;
+  }
+
+  const cutoff = new Date(Date.now() - X_LOOKBACK_HOURS * 60 * 60 * 1000);
+  const headers = { 'Authorization': `Bearer ${bearerToken}` };
+
+  // Batch lookup all user IDs (1 API call)
+  const userMap = {};
+  try {
+    const res = await fetch(
+      `${X_API_BASE}/users/by?usernames=${accounts.map(a => a.handle).join(',')}&user.fields=name,description`,
+      { headers }
+    );
+
+    if (!res.ok) {
+      if (res.status === 401 || res.status === 403) {
+        errors.push(`Custom: X API rejected the token (HTTP ${res.status}) — check X_BEARER_TOKEN in ~/.follow-builders/.env; skipping custom X accounts`);
+      } else {
+        errors.push(`Custom: X API user lookup failed: HTTP ${res.status} — skipping custom X accounts`);
+      }
+      return results;
+    }
+
+    const data = await res.json();
+    for (const user of (data.data || [])) {
+      userMap[user.username.toLowerCase()] = {
+        id: user.id,
+        name: user.name,
+        description: user.description || ''
+      };
+    }
+    for (const err of (data.errors || [])) {
+      errors.push(`Custom: X account not found: ${err.value || err.detail}`);
+    }
+  } catch (err) {
+    errors.push(`Custom: X API user lookup error: ${err.message} — skipping custom X accounts`);
+    return results;
+  }
+
+  // Fetch recent tweets per user (max 3, exclude retweets/replies)
+  for (const account of accounts) {
+    const userData = userMap[account.handle.toLowerCase()];
+    if (!userData) continue; // not-found errors already recorded above
+
+    console.error(`  Custom X account: @${account.handle}...`);
+    try {
+      const res = await fetch(
+        `${X_API_BASE}/users/${userData.id}/tweets?` +
+        `max_results=5` +       // fetch 5, then filter to 3 new ones
+        `&tweet.fields=created_at,public_metrics,referenced_tweets,note_tweet` +
+        `&exclude=retweets,replies` +
+        `&start_time=${cutoff.toISOString()}`,
+        { headers }
+      );
+
+      if (!res.ok) {
+        if (res.status === 429) {
+          errors.push(`Custom: X API rate limited, skipping remaining custom X accounts`);
+          break;
+        }
+        errors.push(`Custom: X API failed for @${account.handle}: HTTP ${res.status}`);
+        continue;
+      }
+
+      const data = await res.json();
+      const allTweets = data.data || [];
+
+      // Filter out already-seen tweets, cap at 3
+      const newTweets = [];
+      for (const t of allTweets) {
+        if (centralTweetIds.has(t.id)) continue; // already in the central feed
+        if (state.seenTweets[t.id]) continue;    // already in a previous digest
+        if (newTweets.length >= MAX_TWEETS_PER_USER) break;
+
+        newTweets.push({
+          id: t.id,
+          // note_tweet.text has the full untruncated text for long tweets (>280 chars)
+          text: t.note_tweet?.text || t.text,
+          createdAt: t.created_at,
+          url: `https://x.com/${account.handle}/status/${t.id}`,
+          likes: t.public_metrics?.like_count || 0,
+          retweets: t.public_metrics?.retweet_count || 0,
+          replies: t.public_metrics?.reply_count || 0,
+          isQuote: t.referenced_tweets?.some(r => r.type === 'quoted') || false,
+          quotedTweetId: t.referenced_tweets?.find(r => r.type === 'quoted')?.id || null
+        });
+
+        // Mark as seen
+        state.seenTweets[t.id] = Date.now();
+      }
+
+      if (newTweets.length === 0) {
+        console.error(`    No new tweets found`);
+        continue;
+      }
+
+      console.error(`    Found ${newTweets.length} new tweet(s)`);
+      results.push({
+        source: 'x',
+        name: account.name,
+        handle: account.handle,
+        bio: userData.description,
+        tweets: newTweets
+      });
+
+      await new Promise(r => setTimeout(r, 200));
+    } catch (err) {
+      errors.push(`Custom: X API error for @${account.handle}: ${err.message}`);
+    }
+  }
+
   return results;
 }
 
@@ -324,6 +468,9 @@ async function fetchCustomSources(sources, errors) {
 
 async function main() {
   const errors = [];
+
+  // Load delivery/API keys (X_BEARER_TOKEN etc.) from ~/.follow-builders/.env
+  loadEnv({ path: ENV_PATH });
 
   // 1. Read user config
   let config = {
@@ -350,8 +497,20 @@ async function main() {
   if (!feedPodcasts) errors.push('Could not fetch podcast feed');
   if (!feedBlogs) errors.push('Could not fetch blog feed');
 
-  // 3. Fetch the user's custom sources locally (RSS feeds + blogs)
-  const customPosts = await fetchCustomSources(config.customSources, errors);
+  // 3. Fetch the user's custom sources locally.
+  // RSS feeds and blogs are plain HTTP; custom X accounts use the user's
+  // own X_BEARER_TOKEN from ~/.follow-builders/.env.
+  const customSources = config.customSources || [];
+  const customXAccounts = customSources.filter(s => s.type === 'x');
+  const customWebSources = customSources.filter(s => s.type !== 'x');
+
+  const customState = await loadCustomState();
+  const customPosts = await fetchCustomSources(customWebSources, customState, errors);
+  const centralTweetIds = new Set((feedX?.x || []).flatMap(a => a.tweets.map(t => t.id)));
+  const customX = await fetchCustomXAccounts(
+    customXAccounts, process.env.X_BEARER_TOKEN, customState, errors, centralTweetIds
+  );
+  await saveCustomState(customState);
 
   // 4. Load prompts with priority: user custom > remote (GitHub) > local default
   //
@@ -391,6 +550,9 @@ async function main() {
   }
 
   // 5. Build the output — everything the LLM needs in one blob
+  // Custom X accounts are merged into the x array (same shape as the
+  // central feed); RSS/blog posts go into the custom array.
+  const allX = [...(feedX?.x || []), ...customX];
   const output = {
     status: 'ok',
     generatedAt: new Date().toISOString(),
@@ -404,17 +566,18 @@ async function main() {
 
     // Content to remix
     podcasts: feedPodcasts?.podcasts || [],
-    x: feedX?.x || [],
+    x: allX,
     blogs: feedBlogs?.blogs || [],
     custom: customPosts,
 
     // Stats for the LLM to reference
     stats: {
       podcastEpisodes: feedPodcasts?.podcasts?.length || 0,
-      xBuilders: feedX?.x?.length || 0,
-      totalTweets: (feedX?.x || []).reduce((sum, a) => sum + a.tweets.length, 0),
+      xBuilders: allX.length,
+      totalTweets: allX.reduce((sum, a) => sum + a.tweets.length, 0),
       blogPosts: feedBlogs?.blogs?.length || 0,
       customPosts: customPosts.length,
+      customXAccounts: customX.length,
       feedGeneratedAt: feedX?.generatedAt || feedPodcasts?.generatedAt || feedBlogs?.generatedAt || null
     },
 

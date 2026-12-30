@@ -138,6 +138,9 @@ cat > ~/.follow-builders/.env << 'ENVEOF'
 
 # Resend API key (only if using email delivery)
 # RESEND_API_KEY=paste_your_key_here
+
+# X API bearer token (only if you add custom X accounts to customSources)
+# X_BEARER_TOKEN=paste_your_token_here
 ENVEOF
 ```
 
@@ -329,7 +332,8 @@ cd ${CLAUDE_SKILL_DIR}/scripts && node prepare-digest.js 2>/dev/null
 The script outputs a single JSON blob with everything you need:
 - `config` — user's language and delivery preferences
 - `podcasts` — podcast episodes with full transcripts
-- `x` — builders with their recent tweets (text, URLs, bios)
+- `x` — builders with their recent tweets (text, URLs, bios), from the
+  central feed plus any custom X accounts the user added
 - `blogs` — articles from the centrally tracked blogs
 - `custom` — posts from the user's own RSS feeds and blogs (may be empty)
 - `prompts` — the remix instructions to follow
@@ -456,15 +460,39 @@ When the user gives you a URL to a blog or RSS/Atom feed:
 4. Confirm: "Added [name] — new posts will show up in your next digest.
    No API keys needed; it's fetched on your machine."
 
-**X accounts and YouTube podcasts → nomination only**
+**X accounts → locally with the user's own API key, or nomination**
 
-These require the central feed's API keys, so users can't add them locally.
-If a user asks to add an X account or YouTube podcast, tell them:
-"X accounts and YouTube podcasts are fetched centrally, so new ones need
-to be nominated as a GitHub issue at
-https://github.com/iijin/follow-builders/issues — once the maintainer
-accepts it, everyone gets it automatically." Offer to draft the issue text
-or open it with `gh` if the user has it set up.
+X content requires an X API bearer token. If the user asks to follow an X
+account, ask: "Do you have an X API key, or are you willing to get one?
+A free-tier key from https://developer.x.com works — the read volume here
+is tiny."
+
+- **If yes:** add the account to `customSources` in
+  `~/.follow-builders/config.json`:
+  ```json
+  "customSources": [
+    { "name": "Andrej Karpathy", "type": "x", "handle": "karpathy" }
+  ]
+  ```
+  Then guide the user to put the token in `~/.follow-builders/.env` as
+  `X_BEARER_TOKEN=...` — the token goes ONLY in .env, never in config.json.
+  Their tweets will be fetched locally on each digest run and deduped
+  against the central feed.
+- **If no:** X accounts can also be nominated for the central feed, which
+  benefits all users: "I can nominate this account for the central list —
+  it gets added via a GitHub issue at
+  https://github.com/zarazhangrui/follow-builders/issues, and once the
+  maintainer accepts it, everyone gets it automatically." Offer to draft
+  the issue text or open it with `gh` if the user has it set up.
+
+**YouTube podcasts → nomination only**
+
+YouTube transcripts need the central feed's API keys, so users can't add
+podcasts locally. If a user asks to add a YouTube podcast, tell them:
+"YouTube podcasts are fetched centrally, so new ones need to be nominated
+as a GitHub issue at https://github.com/zarazhangrui/follow-builders/issues —
+once the maintainer accepts it, everyone gets it automatically." Offer to
+draft the issue text or open it with `gh` if the user has it set up.
 
 **Removing a custom source**
 

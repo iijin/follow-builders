@@ -42,7 +42,8 @@ Agent 会询问你：
 信息源列表（建造者和播客）由中心化统一管理和更新——你无需做任何操作即可获得最新的信息源。在此之上，你还可以添加自己的信息源：
 
 - **RSS 订阅和博客**——即时添加，在你自己的设备上本地抓取。直接告诉你的 agent："把 https://simonwillison.net/atom/everything/ 加到我的信息源"。不需要任何 API key。
-- **X 账号和 YouTube 播客**——这两类由中心化服务统一抓取，新增需要通过[提交 issue](https://github.com/iijin/follow-builders/issues) 提名。被采纳后，所有用户都会自动获得。
+- **X 账号**——如果你有 X API key（https://developer.x.com 的免费额度就够用），agent 会把账号加入你的本地信息源，token 存放在 `~/.follow-builders/.env` 中——绝不会写进配置文件。每次生成摘要时在本地抓取推文，并与中心化 feed 去重。没有 key 的话，也可以选择向中央列表提名该账号。
+- **YouTube 播客**——由中心化服务统一抓取，新增需要通过[提交 issue](https://github.com/zarazhangrui/follow-builders/issues) 提名。被采纳后，所有用户都会自动获得。
 
 随时可以说"显示我的信息源"查看中心化与自定义信息源的完整列表，或说"把 [名称] 从我的信息源里移除"来删除自定义源。
 
@@ -109,7 +110,7 @@ cd ~/.claude/skills/follow-builders/scripts && npm install
 
 1. 中心化 feed 每日更新，抓取所有信息源的最新内容（博客文章通过网页抓取，YouTube 字幕通过 Supadata，X/Twitter 通过官方 API）
 2. 你的 agent 获取 feed——一次 HTTP 请求，不需要 API key
-3. 你添加的自定义 RSS 订阅和博客会在你自己的设备上本地抓取
+3. 你添加的自定义信息源会在你自己的设备上本地抓取（RSS 订阅和博客直接抓取；X 账号使用你自己的 X API token）
 4. 你的 agent 根据你的偏好将原始内容重新混编为易消化的摘要
 5. 摘要推送到你的通讯工具（或直接在聊天中显示）
 
@@ -117,8 +118,8 @@ cd ~/.claude/skills/follow-builders/scripts && npm install
 
 ## 隐私
 
-- 不发送任何 API key——所有内容由中心化服务获取
-- 如果你使用 Telegram/邮件推送，相关 key 仅存储在本地 `~/.follow-builders/.env`
+- 不发送任何 API key——中心化内容全部由中心化服务获取
+- 如果你使用 Telegram/邮件推送或添加自定义 X 账号，相关 key 仅存储在本地 `~/.follow-builders/.env`，除直接调用对应 API 外不会离开你的设备
 - Skill 只读取公开内容（公开的博客文章、YouTube 视频和 X 帖子）
 - 你的配置、偏好和阅读记录都保留在你自己的设备上
 
